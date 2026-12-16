@@ -5,7 +5,7 @@
 # Builds BIDS events.tsv files for the Chatroom Interact task from E-Prime
 # text logs (session T1 only).
 #
-#   input : /ix/cladouceur/studies/girls_brain/data/raw/neuroimaging/behavior/{subject}/T1/chzc_pit-fMRI-*.txt
+#   input : the largest T1 chatroom log (chzc_pit-fMRI-*.txt) anywhere under behavior/{subject}/
 #   output: /ix/cladouceur/studies/girls_brain/data/raw/neuroimaging/bids/sub-{subject}/func/sub-{subject}_task-chat_events.tsv
 #
 # Columns: onset (s), duration (s), trial_type
@@ -35,7 +35,15 @@
 behav_root <- "/ix/cladouceur/studies/girls_brain/data/raw/neuroimaging/behavior"
 bids_root  <- "/ix/cladouceur/studies/girls_brain/data/raw/neuroimaging/bids"
 session    <- "T1"
-file_glob  <- "chzc_pit-fMRI-*.txt"
+file_pattern <- "^chzc_pit-fMRI-.*\\.txt$"   # regex for chatroom log file names
+
+# Finding a subject's log: every chatroom log anywhere under behavior/{subject}/
+# is considered (e.g. T1/, Chat/, ...). A log belongs to session T1 if "T1" is a
+# folder name in its path or a dash/underscore-separated part of its file name
+# (e.g. chzc_pit-fMRI-T1-040616-22004-1.txt). Logs marked with another session
+# (T2, T3, ...) or with no session at all are ignored, so a subject with no
+# log marked T1 gets no events file. When there are several T1 logs (restarted
+# runs), the LARGEST file is used, since it is the one that ran the longest.
 
 # Keep the post-task word ratings (WordDisplay) as rating_<word> events?
 include_ratings <- TRUE
@@ -97,6 +105,34 @@ read_eprime_lines <- function(path) {
   }
   lines <- strsplit(txt, "\r\n|\n|\r")[[1]]
   trimws(lines)
+}
+
+# Find the chatroom log to use for one subject (see "Finding a subject's log"
+# in Settings). Returns the chosen path, or NULL with a message.
+find_chat_log <- function(subject) {
+  subj_dir <- file.path(behav_root, subject)
+  rel <- list.files(subj_dir, pattern = file_pattern, recursive = TRUE, ignore.case = TRUE)
+  if (length(rel) == 0) {
+    message(sprintf("  NOTE sub-%s: no chatroom log found under %s", subject, subj_dir))
+    return(NULL)
+  }
+  sep    <- "(^|[/_-])"
+  end    <- "([/_.-]|$)"
+  is_ses <- grepl(paste0(sep, session, end), rel, ignore.case = TRUE)
+  if (!any(is_ses)) {
+    message(sprintf("  NOTE sub-%s: no log marked %s -- skipped. Logs found: %s",
+                    subject, session, paste(rel, collapse = ", ")))
+    return(NULL)
+  }
+  cand <- rel[is_ses]
+
+  size <- file.info(file.path(subj_dir, cand))$size
+  cand <- cand[order(-size)]; size <- sort(size, decreasing = TRUE)
+  if (length(cand) > 1)
+    message(sprintf("  NOTE sub-%s: %d %s logs, using the largest:\n%s", subject, length(cand), session,
+                    paste(sprintf("      %s %s (%s KB)", ifelse(seq_along(cand) == 1, "*", " "),
+                                  cand, round(size / 1024)), collapse = "\n")))
+  file.path(subj_dir, cand[1])
 }
 
 # Split the log into LogFrames; each becomes a named character vector.
@@ -311,13 +347,9 @@ n_written <- 0
 summary_rows <- list()
 
 for (subject in subjects) {
-  txt_files <- Sys.glob(file.path(behav_root, subject, session, file_glob))
-  if (length(txt_files) == 0) next
-  if (length(txt_files) > 1) {
-    txt_files <- txt_files[order(-file.info(txt_files)$size)]
-    message(sprintf("  NOTE sub-%s: %d logs found, using largest: %s",
-                    subject, length(txt_files), basename(txt_files[1])))
-  }
+  txt_file <- find_chat_log(subject)
+  if (is.null(txt_file)) next
+  message(sprintf("  sub-%s: using %s", subject, txt_file))
 
   sub_label <- gsub("[^A-Za-z0-9]", "", sub("^sub-", "", subject))  # BIDS-safe label
   out_dir   <- file.path(bids_root, paste0("sub-", sub_label), "func")
@@ -325,7 +357,7 @@ for (subject in subjects) {
 
   if (file.exists(out_file) && !overwrite) { message("  skip (exists): ", out_file); next }
 
-  res <- tryCatch(process_file(txt_files[1], sub_label),
+  res <- tryCatch(process_file(txt_file, sub_label),
                   error = function(e) { message(sprintf("  ERROR sub-%s: %s", sub_label, conditionMessage(e))); NULL })
   if (is.null(res)) next
 
