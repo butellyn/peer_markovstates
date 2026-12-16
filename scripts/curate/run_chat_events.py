@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-Loop over every subject in the behavior directory that has a T1 folder with a
-chatroom log, and call make_chat_events.R for each one to write
+Loop over every subject in the behavior directory that has a chatroom log
+(in T1/, Chat/ or any other subfolder), and call make_chat_events.R for each
+one to write
 bids/sub-{subject}/func/sub-{subject}_task-chat_events.tsv.
 
 Usage:
@@ -26,16 +27,14 @@ LOG_GLOB = "chzc_pit-fMRI-*.txt"
 
 
 def find_subjects(behav_root, only=None):
-    """Subjects with a T1 folder that contains at least one chatroom log."""
+    """Subjects with at least one chatroom log anywhere in their folder.
+    make_chat_events.R decides which log is T1 and picks the largest."""
     subjects = []
     for d in sorted(p for p in behav_root.iterdir() if p.is_dir()):
         if only and d.name not in only:
             continue
-        t1 = d / SESSION
-        if not t1.is_dir():
-            continue
-        if not list(t1.glob(LOG_GLOB)):
-            print(f"  skip {d.name}: T1 folder has no {LOG_GLOB}")
+        if not any(d.rglob(LOG_GLOB)):
+            print(f"  skip {d.name}: no {LOG_GLOB} anywhere in its folder")
             continue
         subjects.append(d.name)
     return subjects
@@ -58,7 +57,7 @@ def main():
         sys.exit(f"R script not found: {args.r_script}")
 
     subjects = find_subjects(args.behav_root, set(args.subjects) or None)
-    print(f"Found {len(subjects)} subject(s) with {SESSION} chatroom logs.\n")
+    print(f"Found {len(subjects)} subject(s) with chatroom logs.\n")
 
     results = []
     for subj in subjects:
