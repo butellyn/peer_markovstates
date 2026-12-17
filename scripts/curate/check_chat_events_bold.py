@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """
-List subjects in the BIDS folder that have a chat events.tsv but no chat BOLD
-NIfTI, or a chat BOLD NIfTI but no events.tsv, and write them to a CSV.
+List subject/session pairs in the BIDS folder that have a chat events.tsv but
+no chat BOLD NIfTI, or a chat BOLD NIfTI but no events.tsv, and write them to
+a CSV with columns: subid, sesid, has_chat_tsv, has_chat_nii.
+
+Checks ses-1 and ses-2 by default.
 
 Usage:
-    python3 check_chat_events_bold.py                 # mismatches only
-    python3 check_chat_events_bold.py --all           # every subject, with status
-    python3 check_chat_events_bold.py -o my_list.csv  # choose the output file
+    python3 check_chat_events_bold.py                  # mismatches, both sessions
+    python3 check_chat_events_bold.py --all            # every subject x session
+    python3 check_chat_events_bold.py --session ses-2  # only the second session
+    python3 check_chat_events_bold.py -o my_list.csv   # choose the output file
 """
 import argparse
 import csv
@@ -21,47 +25,45 @@ def main():
     ap.add_argument("--bids-root", type=Path, default=BIDS_ROOT)
     ap.add_argument("-o", "--output", type=Path,
                     help="output CSV (default: <bids-root>/code/chat_events_bold_check.csv)")
+    ap.add_argument("--session", action="append",
+                    help="BIDS session folder to check; repeat for several (default: ses-1 and ses-2)")
     ap.add_argument("--all", action="store_true",
-                    help="include subjects that have both files (or neither)")
+                    help="include pairs that have both files (or neither)")
     args = ap.parse_args()
 
+    sessions = args.session or ["ses-1", "ses-2"]
     out = args.output or args.bids_root / "code" / "chat_events_bold_check.csv"
 
     rows = []
     for sub_dir in sorted(args.bids_root.glob("sub-*")):
         if not sub_dir.is_dir():
             continue
-        func = sub_dir / "func"
-        # Also matches names with ses-/run-/acq- labels in them
-        events = sorted(func.glob(f"{sub_dir.name}*_task-chat*_events.tsv"))
-        bold = sorted(func.glob(f"{sub_dir.name}*_task-chat*_bold.nii*"))
-
-        if events and not bold:
-            status = "events_no_nifti"
-        elif bold and not events:
-            status = "nifti_no_events"
-        elif events and bold:
-            status = "both"
-        else:
-            status = "neither"
-
-        if args.all or status in ("events_no_nifti", "nifti_no_events"):
-            rows.append({
-                "subid": sub_dir.name.replace("sub-", "", 1),
-                "has_chat_tsv": int(bool(events)),
-                "has_chat_nii": int(bool(bold)),
-            })
+        for ses in sessions:
+            func = sub_dir / ses / "func"
+            # Also matches names with run-/acq- labels in them
+            pre = f"{sub_dir.name}_{ses}"
+            events = sorted(func.glob(f"{pre}*_task-chat*_events.tsv"))
+            bold = sorted(func.glob(f"{pre}*_task-chat*_bold.nii*"))
+            if args.all or bool(events) != bool(bold):
+                rows.append({
+                    "subid": sub_dir.name.replace("sub-", "", 1),
+                    "sesid": ses.replace("ses-", "", 1),
+                    "has_chat_tsv": int(bool(events)),
+                    "has_chat_nii": int(bool(bold)),
+                })
 
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=["subid", "has_chat_tsv", "has_chat_nii"])
+        w = csv.DictWriter(f, fieldnames=["subid", "sesid", "has_chat_tsv", "has_chat_nii"])
         w.writeheader()
         w.writerows(rows)
 
-    n_ev = sum(r["has_chat_tsv"] and not r["has_chat_nii"] for r in rows)
-    n_nii = sum(r["has_chat_nii"] and not r["has_chat_tsv"] for r in rows)
-    print(f"events.tsv but no NIfTI: {n_ev}")
-    print(f"NIfTI but no events.tsv: {n_nii}")
+    for ses in sessions:
+        sid = ses.replace("ses-", "", 1)
+        r = [x for x in rows if x["sesid"] == sid]
+        n_ev = sum(x["has_chat_tsv"] and not x["has_chat_nii"] for x in r)
+        n_nii = sum(x["has_chat_nii"] and not x["has_chat_tsv"] for x in r)
+        print(f"{ses}: events.tsv but no NIfTI: {n_ev}   NIfTI but no events.tsv: {n_nii}")
     print(f"Wrote {out}")
 
 
