@@ -15,6 +15,7 @@ Requires Rscript on the PATH (e.g. `module load gcc r` on the cluster first).
 """
 import argparse
 import csv
+import re
 import shutil
 import subprocess
 import sys
@@ -24,7 +25,9 @@ BEHAV_ROOT = Path("/ix/cladouceur/studies/girls_brain/data/raw/neuroimaging/beha
 BIDS_ROOT = Path("/ix/cladouceur/studies/girls_brain/data/raw/neuroimaging/bids")
 R_SCRIPT = Path(__file__).resolve().parent / "make_chat_events.R"
 SESSION = "T1"
-LOG_GLOB = "chzc_pit-fMRI-*.txt"
+# Chatroom log names (case ignored): chzc_pit-fMRI-*.txt or "1 CHAT_T2-22016-26.txt".
+# Must match file_pattern in make_chat_events.R.
+LOG_RE = re.compile(r"^(chzc_pit-fMRI-.*|(.*[ _-])?chat[ _-].*)\.txt$", re.IGNORECASE)
 
 
 def find_subjects(behav_root, only=None):
@@ -34,8 +37,8 @@ def find_subjects(behav_root, only=None):
     for d in sorted(p for p in behav_root.iterdir() if p.is_dir()):
         if only and d.name not in only:
             continue
-        if not any(d.rglob(LOG_GLOB)):
-            print(f"  skip {d.name}: no {LOG_GLOB} anywhere in its folder")
+        if not any(LOG_RE.match(p.name) for p in d.rglob("*.txt")):
+            print(f"  skip {d.name}: no chatroom log anywhere in its folder")
             continue
         subjects.append(d.name)
     return subjects

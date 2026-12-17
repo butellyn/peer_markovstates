@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-List subject/session pairs in the BIDS folder that have a chat events.tsv but
-no chat BOLD NIfTI, or a chat BOLD NIfTI but no events.tsv, and write them to
-a CSV with columns: subid, sesid, has_chat_tsv, has_chat_nii.
+For every subject and session in the BIDS folder, record whether there is a
+chat events.tsv and a chat BOLD NIfTI, and write a CSV with columns:
+subid, sesid, has_chat_tsv, has_chat_nii (1 = present, 0 = missing).
 
 Checks ses-1 and ses-2 by default.
 
 Usage:
-    python3 check_chat_events_bold.py                  # mismatches, both sessions
-    python3 check_chat_events_bold.py --all            # every subject x session
+    python3 check_chat_events_bold.py                  # every subject x session
+    python3 check_chat_events_bold.py --mismatches     # only rows with one file but not the other
     python3 check_chat_events_bold.py --session ses-2  # only the second session
     python3 check_chat_events_bold.py -o my_list.csv   # choose the output file
 """
@@ -27,8 +27,8 @@ def main():
                     help="output CSV (default: <bids-root>/code/chat_events_bold_check.csv)")
     ap.add_argument("--session", action="append",
                     help="BIDS session folder to check; repeat for several (default: ses-1 and ses-2)")
-    ap.add_argument("--all", action="store_true",
-                    help="include pairs that have both files (or neither)")
+    ap.add_argument("--mismatches", action="store_true",
+                    help="only list pairs with an events.tsv but no NIfTI, or the reverse")
     args = ap.parse_args()
 
     sessions = args.session or ["ses-1", "ses-2"]
@@ -44,7 +44,7 @@ def main():
             pre = f"{sub_dir.name}_{ses}"
             events = sorted(func.glob(f"{pre}*_task-chat*_events.tsv"))
             bold = sorted(func.glob(f"{pre}*_task-chat*_bold.nii*"))
-            if args.all or bool(events) != bool(bold):
+            if not args.mismatches or bool(events) != bool(bold):
                 rows.append({
                     "subid": sub_dir.name.replace("sub-", "", 1),
                     "sesid": ses.replace("ses-", "", 1),

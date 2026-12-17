@@ -5,7 +5,8 @@
 # Builds BIDS events.tsv files for the Chatroom Interact task from E-Prime
 # text logs, for each session (T1 -> ses-1, T2 -> ses-2).
 #
-#   input : the largest T1 (or T2) chatroom log (chzc_pit-fMRI-*.txt) anywhere under behavior/{subject}/
+#   input : the largest T1 (or T2) chatroom log anywhere under behavior/{subject}/
+#           (chzc_pit-fMRI-*.txt, or e.g. "1 CHAT_T2-22016-26.txt")
 #   output: /ix/cladouceur/studies/girls_brain/data/raw/neuroimaging/bids/sub-{subject}/ses-N/func/sub-{subject}_ses-N_task-chat_events.tsv
 #
 # Columns: onset (s), duration (s), trial_type
@@ -39,12 +40,16 @@ bids_root  <- "/ix/cladouceur/studies/girls_brain/data/raw/neuroimaging/bids"
 sessions   <- c(T1 = "ses-1", T2 = "ses-2")
 session    <- "T1"        # current session; set by the main loop
 bids_ses   <- "ses-1"     #   (these two are only defaults for testing)
-file_pattern <- "^chzc_pit-fMRI-.*\\.txt$"   # regex for chatroom log file names
+# Chatroom log file names (case ignored). Two naming schemes are in use:
+#   chzc_pit-fMRI-T1-040616-22004-1.txt
+#   1 CHAT_T2-22016-26.txt        ("CHAT" as a separate word in the name)
+file_pattern <- "^(chzc_pit-fMRI-.*|(.*[ _-])?chat[ _-].*)\\.txt$"
 
 # Finding a subject's log: every chatroom log anywhere under behavior/{subject}/
 # is considered (e.g. T1/, Chat/, ...). A log belongs to session T1 (or T2) if
 # "T1" ("T2") is a folder name in its path or a dash/underscore-separated part
-# of its file name (e.g. chzc_pit-fMRI-T1-040616-22004-1.txt). Logs marked with
+# of its file name (e.g. chzc_pit-fMRI-T1-040616-22004-1.txt, 1 CHAT_T2-22016-26.txt).
+# Logs marked with
 # another session or with no session at all are ignored, so a subject with no
 # log marked T2 gets no ses-2 events file. When there are several logs for a
 # session (restarted runs), the LARGEST file is used, since it ran the longest.
