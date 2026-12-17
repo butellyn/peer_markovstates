@@ -3,7 +3,8 @@
 Loop over every subject in the behavior directory that has a chatroom log
 (in T1/, Chat/ or any other subfolder), and call make_chat_events.R for each
 one to write
-bids/sub-{subject}/func/sub-{subject}_task-chat_events.tsv.
+bids/sub-{subject}/ses-N/func/sub-{subject}_ses-N_task-chat_events.tsv
+for every session that has a log (T1 -> ses-1, T2 -> ses-2).
 
 Usage:
     python run_chat_events.py                  # all subjects
@@ -74,7 +75,10 @@ def main():
             print(output)
         status = "ok" if proc.returncode == 0 else "FAILED"
         warned = "WARNING" in output or "NOTE" in output
-        results.append((subj, status, "yes" if warned else ""))
+        written = sorted({ses for ses in ("ses-1", "ses-2")
+                          if any(l.strip().startswith("wrote") and f"/{ses}/" in l
+                                 for l in output.splitlines())})
+        results.append((subj, status, ";".join(written), "yes" if warned else ""))
         print()
 
     if args.dry_run or not results:
@@ -85,7 +89,7 @@ def main():
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with open(log_path, "w", newline="") as f:
         w = csv.writer(f, delimiter="\t")
-        w.writerow(["subject", "status", "warnings"])
+        w.writerow(["subject", "status", "sessions_written", "warnings"])
         w.writerows(results)
 
     n_ok = sum(r[1] == "ok" for r in results)

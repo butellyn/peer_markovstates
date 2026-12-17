@@ -3,10 +3,10 @@
 # make_chat_events.R
 #
 # Builds BIDS events.tsv files for the Chatroom Interact task from E-Prime
-# text logs (session T1 only).
+# text logs, for each session (T1 -> ses-1, T2 -> ses-2).
 #
-#   input : the largest T1 chatroom log (chzc_pit-fMRI-*.txt) anywhere under behavior/{subject}/
-#   output: /ix/cladouceur/studies/girls_brain/data/raw/neuroimaging/bids/sub-{subject}/func/sub-{subject}_task-chat_events.tsv
+#   input : the largest T1 (or T2) chatroom log (chzc_pit-fMRI-*.txt) anywhere under behavior/{subject}/
+#   output: /ix/cladouceur/studies/girls_brain/data/raw/neuroimaging/bids/sub-{subject}/ses-N/func/sub-{subject}_ses-N_task-chat_events.tsv
 #
 # Columns: onset (s), duration (s), trial_type
 #
@@ -34,16 +34,20 @@
 # ---- Settings ---------------------------------------------------------------
 behav_root <- "/ix/cladouceur/studies/girls_brain/data/raw/neuroimaging/behavior"
 bids_root  <- "/ix/cladouceur/studies/girls_brain/data/raw/neuroimaging/bids"
-session    <- "T1"
+# Behavioral session label (folder name or part of the log file name) ->
+# BIDS session folder the events file is written to.
+sessions   <- c(T1 = "ses-1", T2 = "ses-2")
+session    <- "T1"        # current session; set by the main loop
+bids_ses   <- "ses-1"     #   (these two are only defaults for testing)
 file_pattern <- "^chzc_pit-fMRI-.*\\.txt$"   # regex for chatroom log file names
 
 # Finding a subject's log: every chatroom log anywhere under behavior/{subject}/
-# is considered (e.g. T1/, Chat/, ...). A log belongs to session T1 if "T1" is a
-# folder name in its path or a dash/underscore-separated part of its file name
-# (e.g. chzc_pit-fMRI-T1-040616-22004-1.txt). Logs marked with another session
-# (T2, T3, ...) or with no session at all are ignored, so a subject with no
-# log marked T1 gets no events file. When there are several T1 logs (restarted
-# runs), the LARGEST file is used, since it is the one that ran the longest.
+# is considered (e.g. T1/, Chat/, ...). A log belongs to session T1 (or T2) if
+# "T1" ("T2") is a folder name in its path or a dash/underscore-separated part
+# of its file name (e.g. chzc_pit-fMRI-T1-040616-22004-1.txt). Logs marked with
+# another session or with no session at all are ignored, so a subject with no
+# log marked T2 gets no ses-2 events file. When there are several logs for a
+# session (restarted runs), the LARGEST file is used, since it ran the longest.
 
 # Keep the post-task word ratings (WordDisplay) as rating_<word> events?
 include_ratings <- TRUE
@@ -234,8 +238,8 @@ find_t0 <- function(frames) {
 # Scan length (s) = volumes x TR, from the BOLD NIfTI header + JSON sidecar.
 # Base R only: reads dim[4] straight from the NIfTI-1 header.
 scan_length_s <- function(sub_label) {
-  func_dir <- file.path(bids_root, paste0("sub-", sub_label), "func")
-  bold <- Sys.glob(file.path(func_dir, sprintf("sub-%s*_task-chat*_bold.nii*", sub_label)))
+  func_dir <- file.path(bids_root, paste0("sub-", sub_label), bids_ses, "func")
+  bold <- Sys.glob(file.path(func_dir, sprintf("sub-%s_%s*_task-chat*_bold.nii*", sub_label, bids_ses)))
   if (length(bold) == 0) return(list(len = default_scan_length_s, source = "default (no BOLD file found)"))
   bold <- bold[1]
   json <- sub("\\.nii(\\.gz)?$", ".json", bold)
@@ -333,12 +337,19 @@ process_file <- function(txt_file, subject) {
 # Usage:
 #   Rscript make_chat_events.R                 -> all subjects in behav_root
 #   Rscript make_chat_events.R 1001 1002 ...   -> only the subjects named
+#   Rscript make_chat_events.R --session T2 1001   -> only one session
 #   Rscript make_chat_events.R --behav-root DIR --bids-root DIR 1001
 args <- commandArgs(trailingOnly = TRUE)
-for (opt in c("--behav-root", "--bids-root")) {
+for (opt in c("--behav-root", "--bids-root", "--session")) {
   i <- which(args == opt)
   if (length(i)) {
-    if (opt == "--behav-root") behav_root <- args[i + 1] else bids_root <- args[i + 1]
+    val <- args[i + 1]
+    if (opt == "--behav-root") behav_root <- val
+    if (opt == "--bids-root")  bids_root  <- val
+    if (opt == "--session") {
+      if (!val %in% names(sessions)) stop("--session must be one of: ", paste(names(sessions), collapse = ", "))
+      sessions <- sessions[val]
+    }
     args <- args[-c(i, i + 1)]
   }
 }
@@ -346,14 +357,16 @@ subjects <- if (length(args)) args else list.dirs(behav_root, full.names = FALSE
 n_written <- 0
 summary_rows <- list()
 
-for (subject in subjects) {
+for (subject in subjects) for (session in names(sessions)) {
+  bids_ses <- sessions[[session]]   # functions below read session / bids_ses
+  message(sprintf("--- sub-%s %s (%s)", subject, session, bids_ses))
   txt_file <- find_chat_log(subject)
   if (is.null(txt_file)) next
   message(sprintf("  sub-%s: using %s", subject, txt_file))
 
   sub_label <- gsub("[^A-Za-z0-9]", "", sub("^sub-", "", subject))  # BIDS-safe label
-  out_dir   <- file.path(bids_root, paste0("sub-", sub_label), "func")
-  out_file  <- file.path(out_dir, sprintf("sub-%s_task-chat_events.tsv", sub_label))
+  out_dir   <- file.path(bids_root, paste0("sub-", sub_label), bids_ses, "func")
+  out_file  <- file.path(out_dir, sprintf("sub-%s_%s_task-chat_events.tsv", sub_label, bids_ses))
 
   if (file.exists(out_file) && !overwrite) { message("  skip (exists): ", out_file); next }
 
@@ -370,14 +383,15 @@ for (subject in subjects) {
   n_written <- n_written + 1
 
   counts <- table(factor(res$trial_type))
-  summary_rows[[sub_label]] <- data.frame(subject = sub_label, t(as.matrix(counts)), check.names = FALSE)
+  summary_rows[[paste(sub_label, bids_ses)]] <- data.frame(subject = sub_label, session = bids_ses,
+                                                           t(as.matrix(counts)), check.names = FALSE)
 }
 
 # Per-subject count of each trial_type, for a quick sanity check
 if (length(summary_rows)) {
   all_cols <- unique(unlist(lapply(summary_rows, names)))
   summ <- do.call(rbind, lapply(summary_rows, function(d) { d[setdiff(all_cols, names(d))] <- 0; d[all_cols] }))
-  cat("\nTrial counts per subject:\n"); print(summ, row.names = FALSE)
+  cat("\nTrial counts per subject and session:\n"); print(summ, row.names = FALSE)
 }
 
 # Non-zero exit if nothing was written, so a calling script can detect failure
